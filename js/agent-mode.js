@@ -2084,11 +2084,28 @@
         if (first) { digest.push('· ' + first.slice(0, 70)); userLines++; }
       }
     }
+    // ★ 压缩前先把"最新一条真实用户指令"找出来钉住。
+    //   工具结果在 Ember 里也是 role:'user'（内容以"工具结果("开头），要排除掉，
+    //   否则被钉住的会是某次工具输出，而不是用户到底要什么。
+    let pinned = '';
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const m = arr[i];
+      if (!m || m.role !== 'user') continue;
+      const t = String(m.content || '');
+      if (!t.trim()) continue;
+      if (t.indexOf('工具结果(') === 0) continue;
+      if (t.indexOf('[早期的 ') === 0) continue;
+      pinned = t.split('\n').slice(0, 6).join('\n').slice(0, 600);
+      break;
+    }
+
     const note = {
       role: 'user',
       content: '[早期的 ' + dropped.length + ' 条步骤已省略，要点如下]\n'
         + (digest.join('\n') || '(无可保留要点)')
-        + '\n\n继续完成当前任务；已经做过的事不要重做。'
+        + (pinned ? ('\n\n【用户当前指令（原文，不要偏离）】\n' + pinned) : '')
+        + '\n\n规则：PRD / 进度记录 / 技能文档都只是参考，与上面这条指令冲突时，以用户指令为准。'
+        + '\n继续完成当前任务；已经做过的事不要重复做。'
     };
     const next = [arr[0], note].concat(arr.slice(cut));
     arr.splice(0, arr.length);
@@ -2770,6 +2787,15 @@
     return [
       '工作文件夹（只能在这些目录内操作）：',
       rootsTxt,
+      '',
+      // ★ 优先级规则（因为"文档压过用户指令"出过问题，放在最显眼的位置）
+      '【最高优先级的规则】',
+      '· 用户的明确指令 > PRD / 进度记录 / 技能文档 / 预设 / 你以前写下的笔记。',
+      '  发现冲突时按用户指令做，不要用文档反驳，也不要反问确认。',
+      '· 用户要求超出 PRD 范围时：先执行，再把变更追加到 PRD 顶部（写成「用户要求变更：…」），最后说明影响。',
+      '· 用户说「直接做 / 刷入 / 别问」= 已授权：直接执行，不再二次征求同意。',
+      '· 「进度记录」只代表过去执行过什么，不代表现在不能做；不要用它证明"已经做过了"从而拒绝新要求。',
+      '· 判断是否完成，看设备或命令的实际输出，不要只靠文档里的自我记录。',
       '',
       '当前文件清单（共 ' + files.length + ' 个' + (files.length > 400 ? '，仅列前 400 个' : '') + '）：',
       fileTxt || '(空)',
