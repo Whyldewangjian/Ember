@@ -1719,7 +1719,7 @@
   // ---------- LLM 调用 ----------
   // ---------- ★ 原生工具定义（OpenAI function calling schema） ----------
   const AGENT_TOOLS = [
-    { type: 'function', function: { name: 'read', description: '读取一个文件（文本/代码/Word/Excel/PPT 会自动转纯文本）', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径' } }, required: ['path'] } } },
+    { type: 'function', function: { name: 'read', description: '读取一个文件（文本/代码/Word/Excel/PPT 会自动转纯文本）。大文件请分段读：默认一次给 24000 字，返回里会告诉你还剩多少、下一页 offset 是多少。', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径' }, offset: { type: 'number', description: '从第几个字符开始（默认 0；续读时用上一次返回里给的 offset）' }, limit: { type: 'number', description: '这次最多读多少字符（默认 24000，最大 60000）' } }, required: ['path'] } } },
     { type: 'function', function: { name: 'list', description: '列出目录下的文件和子目录', parameters: { type: 'object', properties: { path: { type: 'string', description: '可选，目录绝对路径' } } } } },
     { type: 'function', function: { name: 'grep', description: '在文件内容里按正则搜索', parameters: { type: 'object', properties: { pattern: { type: 'string', description: '正则表达式' }, path: { type: 'string', description: '可选，目录绝对路径' } }, required: ['pattern'] } } },
     { type: 'function', function: { name: 'search', description: '联网搜索（配置了 Tavily Key 才可用）', parameters: { type: 'object', properties: { query: { type: 'string' }, maxResults: { type: 'integer' }, depth: { type: 'string' } }, required: ['query'] } } },
@@ -2053,7 +2053,7 @@
   // 一轮任务里工具结果会越堆越多（读文件、列目录、跑脚本的输出），
   // 到后面模型就"记不住"开头说过什么了。这里在超过阈值时把最早的一段整块丢掉，
   // 换来一条要点摘要 —— 注意必须整段切（不能只丢 tool 结果，否则 tool_calls 配对会断）。
-  const CTX_SOFT_LIMIT = 120000;   // 字符数，约 4~6 万 token
+  const CTX_SOFT_LIMIT = 200000;   // 字符数，约 7~10 万 token（配合分段读，减少压缩次数）
   function msgsChars(arr) {
     let n = 0;
     for (let i = 0; i < arr.length; i++) {
@@ -2067,7 +2067,7 @@
   function compactMessages(arr) {
     if (arr.length <= 8) return { dropped: 0 };
     if (msgsChars(arr) < CTX_SOFT_LIMIT) return { dropped: 0 };
-    const keepTail = 10;
+    const keepTail = 14;
     const cut = arr.length - keepTail;
     if (cut <= 2) return { dropped: 0 };
     const dropped = arr.slice(1, cut);
@@ -2080,8 +2080,27 @@
         const first = String(m.content || '').split('\n').filter(function (l) { return l.trim(); })[0] || '';
         if (first) digest.push('· ' + first.slice(0, 70));
       } else if (m.role === 'user' && userLines < 5) {
-        const first = String(m.content || '').split('\n')[0] || '';
-        if (first) { digest.push('· ' + first.slice(0, 70)); userLines++; }
+        const t0 = String(m.content || '');
+        // ★ 工具结果在 Ember 里也是 role:'user'。不排除掉的话，
+        //   这 5 个"用户发言"名额会被文件内容占满，真正的指令永远进不了摘要。
+        if (t0.indexOf('工具结果(') === 0) {
+          if (digest.length < 18) {
+            // 跳过"工具结果(xxx)："这种只有标题的行，取第一行有实质内容的
+            const lines0 = t0.split('\n').map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+            let picked = '';
+            for (let k = 0; k < lines0.length; k++) {
+              if (/^工具结果\(/.test(lines0[k]) && lines0[k].length < 40) continue;
+              picked = lines0[k];
+              break;
+            }
+            if (picked && digest.indexOf('· ' + picked.slice(0, 70)) < 0) {
+              digest.push('· ' + picked.slice(0, 70));
+            }
+          }
+        } else {
+          const first = t0.split('\n')[0] || '';
+          if (first) { digest.push('· ' + first.slice(0, 70)); userLines++; }
+        }
       }
     }
     // ★ 压缩前先把"最新一条真实用户指令"找出来钉住。
@@ -3133,8 +3152,24 @@
       else if (r.binary) txt = '[二进制文件，无法读取文本，大小 ' + r.size + ' 字节]';
       else if (r.size > 400 * 1024) txt = '[文件太大：' + Math.round(r.size / 1024) + ' KB，已跳过正文] 请改用 grep 定位需要的片段。';
       else txt = r.content + (r.truncated ? '\n…（截断）' : '');
+
+      // ★ 分段读：以前一次最多塞 60000 字，一份 9 万字的剧本文本就只能读到 2/3，
+      //   而且两次 read 就顶到上下文阈值，立刻触发压缩、把用户指令挤掉。
+      //   现在默认只给 24000 字，并明确告诉它"还剩多少、用 offset 接着读"。
+      const totalLen = txt.length;
+      const wantOff = Math.max(0, parseInt(c.offset, 10) || 0);
+      const wantLen = Math.max(2000, Math.min(60000, parseInt(c.limit, 10) || 24000));
+      let slice = txt.slice(wantOff, wantOff + wantLen);
+      let more = '';
+      if (wantOff > 0 || wantOff + wantLen < totalLen) {
+        const nextOff = Math.min(totalLen, wantOff + wantLen);
+        more = '\n\n…（这段是 ' + wantOff + '–' + nextOff + ' / 全文 ' + totalLen + ' 字）'
+          + (nextOff < totalLen
+            ? ('\n还有 ' + (totalLen - nextOff) + ' 字没读。要继续读就再调一次 read，offset=' + nextOff + '。')
+            : '\n（已读到文件末尾）');
+      }
       pushAssistant();
-      msgs.push({ role: 'user', content: '工具结果(read ' + c.path + ')：\n' + cap(txt, 60000) });
+      msgs.push({ role: 'user', content: '工具结果(read ' + c.path + ')：\n' + slice + more });
       return;
     }
     if (a === 'grep') {
