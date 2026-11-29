@@ -3313,7 +3313,9 @@ const agSnapBtn = document.getElementById('agSnapBtn');
       let txt;
       if (!r || !r.ok) txt = '[读取失败：' + ((r && r.error) || '未知') + ']';
       else if (r.binary) txt = '[二进制文件，无法读取文本，大小 ' + r.size + ' 字节]';
-      else if (r.size > 400 * 1024) txt = '[文件太大：' + Math.round(r.size / 1024) + ' KB，已跳过正文] 请改用 grep 定位需要的片段。';
+      // ★ 只有「原始体积大」且「不是能解析的文档」才跳过正文。
+      //   PDF/docx/pptx 本身可能几百 KB，但提取出来的文字往往只有几十 KB，不能按文件体积拦。
+      else if (!r.docType && r.size > 400 * 1024) txt = '[文件太大：' + Math.round(r.size / 1024) + ' KB，已跳过正文] 请改用 grep 定位需要的片段。';
       else txt = r.content + (r.truncated
         ? ('\n…（截断）'
           + (r.docType === 'pdf'
