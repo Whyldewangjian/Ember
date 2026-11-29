@@ -637,7 +637,14 @@ const agSnapBtn = document.getElementById('agSnapBtn');
       // ★ 模型声称改了、实际没动 → 明确警告（不要让它蒙混过去）
       const claimTxt = (typeof finalText === 'string' ? finalText : '');
       const lied = /(已(经)?\s*(修改|修复|重写|更新|新建|删除|完成|改好|生成)|改好了|搞定了|修复完成|重写完成)/.test(claimTxt);
-      if (lied) {
+      if (turnFailures && turnFailures.length) {
+        // ★ 有工具失败：直接说是哪一步失败了，不要让用户猜"为什么没改成"
+        html += '<div class="ag-done-sub ag-done-warn">⚠ 它尝试修改但**工具调用失败了**，磁盘上的文件没有被改动：</div>';
+        turnFailures.slice(-4).forEach(function (f) {
+          html += '<div class="ag-done-item">· ' + escapeHtml(f.tool) + '：' + escapeHtml(f.reason) + '</div>';
+        });
+        html += '<div class="ag-done-sub">常见原因：要替换的原文和文件里的实际内容不完全一致（空格/引号/换行）。<br>可以直接说「先 read 一遍这个文件，再按读到的原文重新替换」。</div>';
+      } else if (lied) {
         html += '<div class="ag-done-sub ag-done-warn">⚠ 模型声称已修改文件，但本轮**没有执行任何写入** —— 磁盘上的文件没有被改动。</div>';
       } else {
         html += '<div class="ag-done-sub">本次未产生任何文件修改。</div>';
@@ -2506,6 +2513,13 @@ const agSnapBtn = document.getElementById('agSnapBtn');
   // 每次真正写盘之前，让主进程把原文件复制一份到 <工作文件夹>\.ember-backup\
   // 本轮所有快照 id 收在 turnSnapshots 里，气泡上给一个「回退本轮改动」按钮。
   let turnSnapshots = [];   // [{ id, entries }]
+  // ★ 本轮工具失败记录：用来在收尾时解释"为什么没写成"
+  let turnFailures = [];
+  function noteTurnFailure(tool, reason) {
+    try {
+      turnFailures.push({ tool: tool, reason: String(reason || '').slice(0, 160) });
+    } catch (e) {}
+  }
   async function snapBefore(kind, abs, to) {
     if (!ipc || !abs) return;
     try {
@@ -4049,7 +4063,8 @@ const agSnapBtn = document.getElementById('agSnapBtn');
       const rr = await ipc.invoke('agent-read-file', c.path);
       if (!rr || !rr.ok) {
         pushAssistant();
-        msgs.push({ role: 'user', content: '工具结果(edit)：读取失败 ' + ((rr && rr.error) || '') + '。' });
+        noteTurnFailure('edit', '读取失败：' + ((rr && rr.error) || ''));
+      msgs.push({ role: 'user', content: '工具结果(edit)：读取失败 ' + ((rr && rr.error) || '') + '。' });
         return;
       }
       const cur = String(rr.content || '');
@@ -4062,6 +4077,7 @@ const agSnapBtn = document.getElementById('agSnapBtn');
       }
       const hits = cur.split(find).length - 1;
       if (hits === 0) {
+        noteTurnFailure('edit', '在文件里找不到要替换的原文（可能是缩进/引号不一致）');
         if (currentBubble) addActivity(currentBubble, '⚠ 局部替换未匹配 ' + relOf(c.path));
         pushAssistant();
         msgs.push({ role: 'user', content: '工具结果(edit)：在文件中找不到 find 指定的内容。请先 read 该文件，逐字符复制要替换的原文（含缩进与换行）后再试。' });
@@ -4148,6 +4164,7 @@ const agSnapBtn = document.getElementById('agSnapBtn');
       if (exists) {
         if (currentBubble) addActivity(currentBubble, '⚠ 文件已存在，请改用局部替换：' + relOf(c.path));
         pushAssistant();
+        noteTurnFailure('create', '文件已存在，被拒绝新建（应改用 edit）');
         msgs.push({ role: 'user', content: '工具结果(create)：该文件已存在，不能新建。请改用 edit 做局部替换。' });
         return;
       }
@@ -4336,6 +4353,7 @@ const agSnapBtn = document.getElementById('agSnapBtn');
     running = true;
     turnTouched = [];
     turnSnapshots = [];          // ★ 本轮改动快照（可回退）
+    turnFailures = [];           // ★ 本轮工具失败记录
     scriptOkThisTurn = false;   // ★ 本轮有没有成功跑过脚本（脚本改的文件不进提案队列）
     // ★ 清掉上一轮遗留的中止控制器。
     //   否则只要上一轮被中止过（点过停止 / 关窗中断），
