@@ -3988,3 +3988,27 @@ textarea { font-size: calc(15px * var(--fs-scale, 1)); }
   #agentMode .ag-session-sel { min-width: 92px; max-width: 120px; }
   #agentMode #agClearChatBtn { display: none; }
 }
+/* ===== Agent 工具栏：中间可压缩，右侧窗口按钮永不被裁 ===== */
+#agentMode .ag-toolbar-mid {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;          /* 关键：允许它被压缩 */
+  overflow: hidden;      /* 超出的控件在容器内被裁，不会把窗口按钮挤出去 */
+}
+#agentMode .canvas-win-controls { flex: 0 0 auto; }
+#agentMode .canvas-toolbar { overflow: visible; }
+
+/* 窄窗口：逐级让位，先收文字、再收下拉 */
+@media (max-width: 1180px) {
+  #agentMode .ag-toolbar-mid .btn-text { display: none; }     /* 设置 / 清空对话 变纯图标 */
+  #agentMode .ag-toolbar-mid { gap: 8px; }
+}
+@media (max-width: 1000px) {
+  #agentMode .ag-model-sel, #agentMode .ag-image-sel { max-width: 96px; }
+  #agentMode .ag-session-sel { max-width: 120px; }
+}
+@media (max-width: 900px) {
+  #agentMode .ag-model-sel, #agentMode .ag-image-sel { display: none; }  /* 只剩会话 + 图标按钮 */
+}

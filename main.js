@@ -696,6 +696,30 @@ ipcMain.handle('agent-read-file', async (event, p) => {
       // 解析失败就继续走原来的二进制/文本判断
     }
 
+    // ★ PDF：以前直接落到"二进制检测"→ 返回"无法读取文本"。
+    //   现在用 unpdf（3MB，内部是 pdfjs 的 serverless 构建）提取文字，带页码标记。
+    if (ext === 'pdf') {
+      try {
+        const { extractText, getDocumentProxy } = await import('unpdf');
+        const pdfDoc = await getDocumentProxy(new Uint8Array(buf));
+        const res = await extractText(pdfDoc, { mergePages: false });
+        const pages = Array.isArray(res.text) ? res.text : [String(res.text || '')];
+        let content = '【PDF：' + path.basename(np) + '（' + (res.totalPages || pages.length) + ' 页，已提取文字）】\n';
+        for (let i = 0; i < pages.length; i++) {
+          content += '\n\n【PDF页 ' + (i + 1) + '】\n' + String(pages[i] || '').trim();
+        }
+        let truncated = false;
+        if (content.length > AGENT_READ_MAX) { content = content.slice(0, AGENT_READ_MAX); truncated = true; }
+        return {
+          ok: true, binary: false, size: st.size,
+          content: content, truncated: truncated, docType: 'pdf',
+          pages: res.totalPages || pages.length
+        };
+      } catch (e) {
+        return { ok: false, error: 'PDF 解析失败：' + ((e && e.message) || String(e)) };
+      }
+    }
+
     let binary = false;
     const head = buf.slice(0, 8000);
     for (let i = 0; i < head.length; i++) { if (head[i] === 0) { binary = true; break; } }
@@ -1179,6 +1203,37 @@ ipcMain.handle('net-clone-repo', async (event, url, dir) => {
   } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
 });
 
+// ★ 下载到 assets/<type>/<name>/ 的图片，自动补一份 meta.json，
+//   这样它才会出现在 @ 资产列表里（以前只落盘、不登记，等于看不见）。
+async function registerDownloadedAsset(dest) {
+  try {
+    const np = agentNorm(dest);
+    for (let i = 0; i < agentRoots.length; i++) {
+      const root = agentNorm(agentRoots[i]);
+      const assetsDir = path.join(root, 'assets');
+      if (!np.toLowerCase().startsWith(assetsDir.toLowerCase() + path.sep)) continue;
+      const rel = np.slice(assetsDir.length + 1).split(path.sep);
+      if (rel.length < 3) return { skipped: '需要在 assets/<类型>/<名字>/ 下面才会登记' };
+      const type = rel[0], name = rel[1];
+      const dir = path.join(assetsDir, type, name);
+      const metaPath = path.join(dir, 'meta.json');
+      let meta = {};
+      if (fs.existsSync(metaPath)) {
+        try { meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch (e) { meta = {}; }
+      }
+      meta.id = meta.id || (type.replace(/s$/, '') + '.' + name);
+      meta.name = meta.name || name;
+      meta.type = meta.type || type.replace(/s$/, '');
+      meta.image = rel.slice(2).join('/');
+      meta.source = meta.source || 'download';
+      meta.updatedAt = new Date().toISOString();
+      fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+      return { registered: meta.id, metaPath: metaPath };
+    }
+  } catch (e) {}
+  return { skipped: '不在 assets 目录下' };
+}
+
 ipcMain.handle('net-web-search', async (event, query, maxResults, depth, tavilyKey) => {
   try { return await netFetch.searchWeb(query, maxResults, depth, tavilyKey); }
   catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
@@ -1188,7 +1243,9 @@ ipcMain.handle('net-download', async (event, url, dest, maxBytes) => {
   try {
     const nd = agentNorm(dest);
     if (!agentInside(nd)) return { ok: false, error: "保存路径必须在工作文件夹内" };
-    return await netFetch.downloadFile(url, nd, maxBytes);
+    const r = await netFetch.downloadFile(url, nd, maxBytes);
+    if (r && r.ok) r.asset = await registerDownloadedAsset(nd);
+    return r;
   } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
 });
 

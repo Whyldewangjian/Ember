@@ -491,7 +491,9 @@ function registerUpdateIPC() {
       if (!portable) {
         // ---------- 安装版：静默运行新版安装程序，它会覆盖旧文件 ----------
         // NSIS 的 /S 是静默安装；electron-builder 默认会在安装结束后启动应用。
-        const child = spawn(newExe, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true });
+        // ★ --force-run：electron-builder 的 NSIS 在静默安装时会默认「不启动应用」，
+        //   加上这个参数让安装程序装完自己启动，就不用外部脚本去等进程了。
+        const child = spawn(newExe, ['/S', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true });
         child.unref();
 
         // ★ 兜底重启：实测在静默安装 + 单实例锁的组合下，
@@ -507,10 +509,10 @@ function registerUpdateIPC() {
             const bl = [
               '@echo off',
               'ping 127.0.0.1 -n 4 > nul',
-              ':wait',
-              'tasklist /fi "imagename eq ' + installerName + '" 2>nul | find /i "' + installerName + '" >nul',
-              'if not errorlevel 1 ( ping 127.0.0.1 -n 3 >nul & goto wait )',
-              'ping 127.0.0.1 -n 3 > nul',
+              // ★ 以前用 tasklist | find 轮询，实测在"父进程已退出"的时序下 find 会挂在管道上，
+              //   窗口一直闪、应用永远不启动。改成 PowerShell 等进程：没有管道，窗口隐藏。
+              'powershell -NoProfile -WindowStyle Hidden -Command "while (Get-Process -Name "' + installerName.replace(/\.exe$/i, '') + '" -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }"',
+              'ping 127.0.0.1 -n 2 > nul',
               'start "" "' + exe + '" --updated',
               'del "%~f0" > nul 2>&1'
             ];

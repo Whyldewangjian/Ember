@@ -970,7 +970,7 @@
     const r = await ipc.invoke('agent-pick-folders');
     if (!r || !r.ok) { if (!(r && r.canceled)) setStatus('选择失败'); return; }
     const folders = (r.folders || []).map(function (f) {
-      return { path: f.path, name: f.name, auto: false };
+      return { path: f.path, name: f.name, auto: true };   // 与「添加文件夹」保持一致：默认自动，少点十次应用
     });
     const base = folders.length ? (folders[0].name || '新项目') : '新项目';
     let nm = base, k = 2;
@@ -2518,10 +2518,28 @@
       accents.forEach(function (a) { paletteSet.add(a); });
 
       const txt = fsMod.readFileSync(targetPath, 'utf8');
-      const found = txt.match(/#[0-9a-fA-F]{6}/g) || [];
+      // ★ 支持 #rgb / #rrggbb / #rrggbbaa，以及 rgb()/rgba() 写法：
+      //   以前只认 #rrggbb，用 rgb() 写的文件会被判成"没有颜色"。
+      const found = [];
+      const pushHex = function (h) {
+        h = String(h).toLowerCase();
+        if (h.length === 4) h = '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
+        if (h.length === 9) h = h.slice(0, 7);
+        if (/^#[0-9a-f]{6}$/.test(h)) found.push(h);
+      };
+      (txt.match(/#[0-9a-fA-F]{3,8}\b/g) || []).forEach(pushHex);
+      (txt.match(/rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+/g) || []).forEach(function (m) {
+        const nums = m.match(/\d+/g) || [];
+        if (nums.length < 3) return;
+        const hex = '#' + nums.slice(0, 3).map(function (x) {
+          const v = Math.max(0, Math.min(255, parseInt(x, 10)));
+          return (v < 16 ? '0' : '') + v.toString(16);
+        }).join('');
+        pushHex(hex);
+      });
       const usedSet = new Set(found.map(function (s) { return s.toLowerCase(); }));
       const used = Array.from(usedSet);
-      if (!used.length) return { ok: false, error: '这个文件里没有 #rrggbb 颜色（可能是用 rgb()/hsl() 写的？）' };
+      if (!used.length) return { ok: false, error: '这个文件里没有可识别的颜色（支持 #rgb/#rrggbb/rgb()；hsl() 暂不支持）' };
 
       let matchedCount = 0;
       const outside = [];
@@ -3332,13 +3350,24 @@
       let r = null;
       try { r = await ipc.invoke('net-download', url, dest, 20 * 1024 * 1024); }
       catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
-      if (currentBubble) addActivity(currentBubble, (r && r.ok) ? ('OK ' + Math.round((r.bytes || 0) / 1024) + ' KB') : 'WARN 下载失败');
+      if (currentBubble) {
+        if (r && r.ok) {
+          addActivity(currentBubble, 'OK ' + Math.round((r.bytes || 0) / 1024) + ' KB' + (r.asset && r.asset.registered ? ('，已登记资产 ' + r.asset.registered) : ''));
+        } else {
+          addActivity(currentBubble, 'WARN 下载失败');
+        }
+      }
+      if (r && r.ok && r.asset && r.asset.registered) {
+        try { await refreshAssets(); } catch (e) {}
+      }
       if (r && r.ok) turnTouched.push({ kind: 'create', abs: dest });
       pushAssistant();
       msgs.push({
         role: 'user',
         content: '工具结果(download-file)：' + ((r && r.ok)
-          ? ('已保存 ' + r.path + '（' + Math.round((r.bytes || 0) / 1024) + ' KB，' + (r.contentType || '未知类型') + '）')
+          ? ('已保存 ' + r.path + '（' + Math.round((r.bytes || 0) / 1024) + ' KB，' + (r.contentType || '未知类型') + '）'
+            + (r.asset && r.asset.registered ? ('\n已登记为资产 ' + r.asset.registered + '，可以用 @' + r.asset.registered + ' 引用。') : '')
+            + (r.asset && r.asset.skipped ? ('\n（' + r.asset.skipped + '）') : ''))
           : ('[失败] ' + ((r && r.error) || '未知错误')))
       });
       return;

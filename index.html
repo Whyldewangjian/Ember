@@ -1233,18 +1233,21 @@
       <span class="logo-sep"></span>
       <span class="canvas-title"><i class="fas fa-robot"></i> Agent</span>
       <span class="canvas-tips">选择工作文件夹，让 AI 自主读写文件</span>
-      <span class="model-select-label ag-model-label">模型</span>
-      <select id="agModelSelect" class="chat-model-select ag-model-sel" title="推理模型：负责思考、读写文件"></select>
-      <span class="model-select-label">生图</span>
-      <select id="agImageModelSelect" class="chat-model-select ag-image-sel" title="生图模型：负责画概念图"></select>
-      <span class="model-select-label ag-sess-label">会话</span>
-      <select id="agSessionSelect" class="chat-model-select ag-session-sel" title="切换会话（每个会话有独立历史）"></select>
-      <button class="canvas-settings-btn ag-sess-btn" id="agSessionNew" title="新建会话"><i class="fas fa-plus"></i></button>
-      <button class="canvas-settings-btn ag-sess-btn" id="agSessionRename" title="重命名当前会话"><i class="fas fa-pen"></i></button>
-      <button class="canvas-settings-btn ag-sess-btn" id="agSessionDel" title="删除当前会话"><i class="fas fa-trash-can"></i></button>
-      <span class="chat-status-dot" id="agStatusDot" title="模型状态"></span>
-      <button class="canvas-settings-btn" id="agSettingsBtn"><i class="fas fa-cog"></i> 设置</button>
-      <button class="canvas-settings-btn" id="agClearChatBtn" title="清空对话"><i class="fas fa-broom"></i> 清空对话</button>
+      <!-- ★ 中间控件装进一个可压缩容器：窗口变窄时它先被挤，右侧窗口按钮永远不被裁 -->
+      <div class="ag-toolbar-mid">
+        <span class="model-select-label ag-model-label">模型</span>
+        <select id="agModelSelect" class="chat-model-select ag-model-sel" title="推理模型：负责思考、读写文件"></select>
+        <span class="model-select-label">生图</span>
+        <select id="agImageModelSelect" class="chat-model-select ag-image-sel" title="生图模型：负责画概念图"></select>
+        <span class="model-select-label ag-sess-label">会话</span>
+        <select id="agSessionSelect" class="chat-model-select ag-session-sel" title="切换会话（每个会话有独立历史）"></select>
+        <button class="canvas-settings-btn ag-sess-btn" id="agSessionNew" title="新建会话"><i class="fas fa-plus"></i></button>
+        <button class="canvas-settings-btn ag-sess-btn" id="agSessionRename" title="重命名当前会话"><i class="fas fa-pen"></i></button>
+        <button class="canvas-settings-btn ag-sess-btn" id="agSessionDel" title="删除当前会话"><i class="fas fa-trash-can"></i></button>
+        <span class="chat-status-dot" id="agStatusDot" title="模型状态"></span>
+        <button class="canvas-settings-btn" id="agSettingsBtn"><i class="fas fa-cog"></i> <span class="btn-text">设置</span></button>
+        <button class="canvas-settings-btn" id="agClearChatBtn" title="清空对话"><i class="fas fa-broom"></i> <span class="btn-text">清空对话</span></button>
+      </div>
       <div class="canvas-win-controls">
         <button class="canvas-win-btn" id="agDockBtn" title="吸附到右侧"><i class="fas fa-arrow-right-to-bracket"></i></button>
         <button class="canvas-win-btn" id="agWinMinBtn" title="最小化"><i class="fas fa-minus"></i></button>
