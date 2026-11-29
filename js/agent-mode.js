@@ -2122,6 +2122,29 @@ const agSnapBtn = document.getElementById('agSnapBtn');
     }
     return n;
   }
+  // ★ 历史尾部按"字符预算"折叠（保守版）
+  //   为什么：压缩逻辑按"条数"保留尾部；14 条若都是大读取（每条 2.4 万字），
+  //   光尾部就是 30 多万字符。这里只折叠"更早的工具输出"，超预算才动手。
+  //   永不折叠：用户消息、助手结论、最近 3 条工具结果。
+  const TAIL_CHAR_BUDGET = 80000;
+  function foldOldToolResults(arr) {
+    const isToolResult = function (m) {
+      return m && m.role === 'user' && String(m.content || '').indexOf('工具结果(') === 0;
+    };
+    let acc = 0, folded = 0;
+    for (let i = arr.length - 1; i >= 1; i--) {
+      const m = arr[i];
+      if (!isToolResult(m)) continue;
+      const len = String(m.content || '').length;
+      if (i >= arr.length - 3) { acc += len; continue; }   // 最近 3 条永远保留
+      if (acc + len <= TAIL_CHAR_BUDGET) { acc += len; continue; }
+      const head = String(m.content).split('\n')[0].slice(0, 60);
+      m.content = head + '\n（这条输出已折叠，原有 ' + len + ' 字；需要时重新调用工具读取）';
+      folded++;
+    }
+    return folded;
+  }
+
   function compactMessages(arr) {
     if (arr.length <= 8) return { dropped: 0 };
     if (msgsChars(arr) < CTX_SOFT_LIMIT) return { dropped: 0 };
@@ -4378,6 +4401,13 @@ const agSnapBtn = document.getElementById('agSnapBtn');
     try {
       for (let step = 0; step < 60; step++) {
         if (abortCtl && abortCtl.signal.aborted) break;
+        // ★ 先按字符预算折叠"更早的大工具输出"（便宜），还不够再整轮压缩（贵）
+        try {
+          const folded = foldOldToolResults(msgs);
+          if (folded && currentBubble) {
+            addActivity(currentBubble, '✂ 已折叠 ' + folded + ' 条早期工具输出（省上下文）');
+          }
+        } catch (e) {}
         // ★ 上下文太长就先压缩早期步骤，否则模型会把开头的要求忘掉
         try {
           const cpt = compactMessages(msgs);
