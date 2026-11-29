@@ -2936,7 +2936,39 @@ const agSnapBtn = document.getElementById('agSnapBtn');
 
   function buildSystemPrompt(files) {
     const rootsTxt = roots.map(function (r) { return '- ' + r.path; }).join('\n');
-    const fileTxt = files.slice(0, 400).map(function (f) { return f.abs; }).join('\n');
+
+    // ★ 文件清单瘦身：以前把前 400 个文件的【绝对路径】全塞进系统提示。
+    //   .pio / runtime / node_modules 这类依赖与构建目录能占掉全部名额：
+    //   实测一个项目 16,205 个文件里 15,912 个在 runtime/ 下，
+    //   于是 400 条全是无关路径（≈1.5 万 token），而真正的源码一条都看不到。
+    //   现在：过滤这些目录 + 用相对路径 + 上限 200 条 + 被折叠的目录给一行摘要。
+    const NOISE_DIRS = ['.pio', 'runtime', 'node_modules', '.git', 'logs', 'backups',
+      'dist', 'build', 'out', 'target', 'obj', 'bin', '__pycache__', '.venv', 'venv', '.cache'];
+    const isNoise = function (rel) {
+      const low = String(rel || '').toLowerCase();
+      for (let i = 0; i < NOISE_DIRS.length; i++) {
+        if (low.indexOf('\\' + NOISE_DIRS[i] + '\\') >= 0 || low.indexOf(NOISE_DIRS[i] + '\\') === 0) return true;
+      }
+      return false;
+    };
+    const keep = [], folded = {};
+    (files || []).forEach(function (f) {
+      const rel = f.rel || f.abs;
+      if (isNoise(rel)) {
+        const top = String(rel).split(/[\\/]/)[0];
+        folded[top] = (folded[top] || 0) + 1;
+        return;
+      }
+      keep.push(f);
+    });
+    // 最近改过的排前面（正在做的事更相关），其余保持原顺序
+    keep.sort(function (a, b) { return (b.mtimeMs || 0) - (a.mtimeMs || 0); });
+    const shown = keep.slice(0, 200);
+    const fileTxt = shown.map(function (f) { return f.rel || f.abs; }).join('\n')
+      + (keep.length > shown.length ? ('\n…（还有 ' + (keep.length - shown.length) + ' 个文件没列，需要时用 list 查）') : '')
+      + (Object.keys(folded).length
+        ? ('\n（已折叠目录：' + Object.keys(folded).map(function (k) { return k + '/' + folded[k]; }).join('、') + '，这些是依赖/构建/日志，需要时用 list 或 read）')
+        : '');
     const presetTxt = activePresetContent();
     const skill = loadSkillIndex();
     const prd = loadPrdDigest();          // ★ 画幅 + 色板（每轮都带，不靠模型记忆）
@@ -2953,7 +2985,7 @@ const agSnapBtn = document.getElementById('agSnapBtn');
         + assetsCache.slice(0, 40).map(function (a) {
           return '- ' + a.id + '  ' + a.name
             + (a.frameSize ? '  ' + a.frameSize.join('x') : '')
-            + (a.preview ? '  预览:' + a.preview : '  目录:' + a.dir);
+            + (a.preview ? '  有预览页' : '  （无预览）');
         }).join('\n'))
       : '';
     return [
@@ -3812,7 +3844,7 @@ const agSnapBtn = document.getElementById('agSnapBtn');
         role: 'user',
         content: '工具结果(clear-folder)：用户已确认，删除 ' + deleted + ' 项' + (failed.length ? '，失败 ' + failed.length + ' 项' : '') + '。'
           + failTxt
-          + (failed.length ? '\n\n报告时必须逐条说明哪一项没删掉、为什么，不许说"已全部清空"。' : '\n可以继续下一步了。')
+          + (failed.length ? '\n\n（有失败项，未清空）' : '\n可以继续下一步了。')
       });
       return;
     }
@@ -3839,9 +3871,7 @@ const agSnapBtn = document.getElementById('agSnapBtn');
       const body = rep && rep.ok
         ? ('输出：\n' + (String(rep.output || '').trim() || '(没有输出)')
           + (rep.failed && rep.failed.length
-            ? ('\n\n★ 命令里有失败行（' + rep.failed.length + ' 条）：\n  ' + rep.failed.join('\n  ')
-              + '\n这些操作没有成功。报告时必须逐条说清哪一项失败了、原因是什么，'
-              + '绝对不许说"已全部完成/已全部删除"。')
+            ? ('\n\n★ 有失败行（' + rep.failed.length + ' 条，未成功）：\n  ' + rep.failed.join('\n  '))
             : '')
           + (rep.running ? '' : '\n（shell 已退出，下次调用会自动重启）'))
         : ('[失败' + (rep && rep.denied ? '：已拒绝' : '') + '] ' + ((rep && rep.error) || '未知错误')
