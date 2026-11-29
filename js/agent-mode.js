@@ -191,6 +191,7 @@
   // ---------- 元素 ----------
   const agAddFolderBtn = document.getElementById('agAddFolderBtn');
   const agClearChatBtn = document.getElementById('agClearChatBtn');
+const agSnapBtn = document.getElementById('agSnapBtn');
   const agRootsList = document.getElementById('agRootsList');
   const agProjectSelect = document.getElementById('agProjectSelect');
   const agProjectNewBtn = document.getElementById('agProjectNewBtn');
@@ -1309,6 +1310,10 @@
       html += '<span class="ag-root-name" title="' + escapeHtml(r.path) + '">' + escapeHtml(r.name || r.path) + '</span>';
       html += '<button class="ag-root-mode' + (isAuto ? ' auto' : '') + '" data-path="' + escapeHtml(r.path) + '" title="' + escapeHtml(tip) + '">'
         + '<i class="fas ' + (isAuto ? 'fa-bolt' : 'fa-circle-question') + '"></i> ' + (isAuto ? '自动' : '询问') + '</button>';
+      // ★ 只读参考目录：能读不能写（用来挂厂商仓库/资料，不怕被改）
+      html += '<button class="ag-root-ro' + (r.readonly ? ' on' : '') + '" data-path="' + escapeHtml(r.path) + '" title="'
+        + (r.readonly ? '当前：只读（能读不能写）· 点击改为可写' : '当前：可写 · 点击改为只读参考目录') + '">'
+        + '<i class="fas ' + (r.readonly ? 'fa-lock' : 'fa-lock-open') + '"></i>' + (r.readonly ? ' 只读' : '') + '</button>';
       html += '<button class="ag-root-open" data-path="' + escapeHtml(r.path) + '" title="在资源管理器中打开"><i class="fas fa-folder-open"></i></button>';
       html += '<button class="ag-root-del" data-path="' + escapeHtml(r.path) + '" title="移除"><i class="fas fa-times"></i></button>';
       html += '</div>';
@@ -1346,7 +1351,22 @@
       });
     });
 
-    // ---- 绑定：打开文件夹 ----
+    // ---- 绑定：只读开关 ----
+  agRootsList.querySelectorAll('.ag-root-ro').forEach(function (b) {
+    b.addEventListener('click', function () {
+      const p = b.getAttribute('data-path');
+      const r = roots.find(function (x) { return x.path === p; });
+      if (!r) return;
+      r.readonly = !r.readonly;
+      if (r.readonly) r.auto = false;      // 只读就不谈自动执行了
+      saveRoots();
+      renderRoots();
+      if (ipc) ipc.invoke('agent-set-roots', roots.map(function (x) { return { path: x.path, readonly: !!x.readonly }; })).catch(function () {});
+      setStatus((r.name || r.path) + ' → ' + (r.readonly ? '只读（能读不能写）' : '可写'));
+    });
+  });
+
+  // ---- 绑定：打开文件夹 ----
     agRootsList.querySelectorAll('.ag-root-open').forEach(function (b) {
       b.addEventListener('click', function () {
         const p = b.getAttribute('data-path');
@@ -1409,7 +1429,7 @@
     if (!ipc) return;
     renderRoots();          // ★ 保证文件夹列表始终与 roots 同步
     if (!roots.length) { entries = []; renderTree(); return; }
-    await ipc.invoke('agent-set-roots', roots.map(function (r) { return r.path; }));
+    await ipc.invoke('agent-set-roots', roots.map(function (r) { return { path: r.path, readonly: !!r.readonly }; }));
     const r = await ipc.invoke('agent-list');
     entries = (r && r.entries) || [];
     renderTree();
@@ -2470,6 +2490,83 @@
       if (r && r.ok && r.id) turnSnapshots.push({ id: r.id, entries: r.entries || [] });
     } catch (e) {}
   }
+  // ★ 快照历史：回到"上上轮"（以前只能回退本轮）
+  async function showSnapshotHistory() {
+    if (!ipc) return;
+    let list = [];
+    try {
+      const r = await ipc.invoke('agent-list-snapshots');
+      list = (r && r.ok && r.items) ? r.items : [];
+    } catch (e) { list = []; }
+
+    const ov = document.createElement('div');
+    ov.className = 'ag-ask-overlay';
+    const box = document.createElement('div');
+    box.className = 'ag-ask-box';
+    box.style.width = 'min(560px, 92vw)';
+
+    const h = document.createElement('div');
+    h.className = 'ag-ask-title';
+    h.textContent = '改动历史（最近 ' + list.length + ' 次）';
+    box.appendChild(h);
+
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'ag-ask-title';
+      empty.style.color = '#8fa3ad';
+      empty.textContent = '还没有快照。每次写文件前会自动备份，改过一次之后这里就会出现记录。';
+      box.appendChild(empty);
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'ag-snap-list';
+      list.forEach(function (it) {
+        const row = document.createElement('div');
+        row.className = 'ag-snap-item';
+        const t = it.at ? new Date(it.at) : null;
+        const when = t ? (t.toLocaleString()) : it.id;
+        const info = document.createElement('span');
+        info.innerHTML = '<span class="snap-time">' + when + '</span>　' + (it.files || 0) + ' 个文件';
+        const btn = document.createElement('button');
+        btn.textContent = '恢复到这时';
+        btn.addEventListener('click', async function () {
+          const ok = (typeof showConfirm === 'function')
+            ? await showConfirm('恢复到 ' + when + ' 之前？\n\n这会用当时的备份覆盖现在的文件。', { danger: true, okLabel: '恢复' })
+            : false;
+          if (!ok) return;
+          btn.disabled = true;
+          try {
+            const r = await ipc.invoke('agent-restore-snapshot', it.id);
+            if (r && r.ok) {
+              setStatus('已恢复（恢复 ' + (r.restored || []).length + ' 个，删除 ' + (r.removed || []).length + ' 个）');
+              try { await refreshList(); } catch (e) {}
+              try { ov.remove(); } catch (e) {}
+            } else {
+              setStatus('恢复失败：' + ((r && r.error) || '未知'));
+              btn.disabled = false;
+            }
+          } catch (e) { setStatus('恢复失败'); btn.disabled = false; }
+        });
+        row.appendChild(info);
+        row.appendChild(btn);
+        wrap.appendChild(row);
+      });
+      box.appendChild(wrap);
+    }
+
+    const row2 = document.createElement('div');
+    row2.className = 'ag-ask-row';
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'cancel-btn';
+    closeBtn.textContent = '关闭';
+    closeBtn.addEventListener('click', function () { try { ov.remove(); } catch (e) {} });
+    row2.appendChild(closeBtn);
+    box.appendChild(row2);
+
+    ov.appendChild(box);
+    ov.addEventListener('click', function (e) { if (e.target === ov) { try { ov.remove(); } catch (err) {} } });
+    document.body.appendChild(ov);
+  }
+
   async function restoreTurn() {
     if (!turnSnapshots.length) { setStatus('这一轮没有可回退的改动'); return; }
     const ok = (typeof showConfirm === 'function')
@@ -4477,6 +4574,7 @@
 
   // ---------- 事件绑定 ----------
   if (agAddFolderBtn) agAddFolderBtn.addEventListener('click', addFolder);
+  if (agSnapBtn) agSnapBtn.addEventListener('click', showSnapshotHistory);
   if (agClearChatBtn) agClearChatBtn.addEventListener('click', clearChat);
   if (agSendBtn) agSendBtn.addEventListener('click', function () { sendMessage(agInput.value); agInput.value = ''; });
   if (agStopBtn) agStopBtn.addEventListener('click', function () { if (abortCtl) { try { abortCtl.abort(); } catch (e) {} } });

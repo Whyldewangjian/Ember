@@ -501,6 +501,7 @@ ipcMain.handle('write-binary-file', async (event, filePath, dataUrl) => {
 
 // ======================== ★ Agent · 工作文件夹文件操作 ========================
 let agentRoots = [];
+let agentReadonlyRoots = [];   // 只读参考目录（能读不能写）
 
 function agentNorm(p) {
   try { return path.resolve(String(p || '')); } catch (e) { return ''; }
@@ -513,6 +514,17 @@ function agentInside(p) {
     return np === nr || np.startsWith(nr + path.sep);
   });
 }
+// 只读参考目录里的路径：禁止写入 / 删除 / 改名
+function agentReadonlyHit(p) {
+  const np = agentNorm(p);
+  if (!np) return '';
+  for (let i = 0; i < agentReadonlyRoots.length; i++) {
+    const nr = agentNorm(agentReadonlyRoots[i]);
+    if (np === nr || np.startsWith(nr + path.sep)) return nr;
+  }
+  return '';
+}
+
 function agentRelOf(abs) {
   const np = agentNorm(abs);
   for (let i = 0; i < agentRoots.length; i++) {
@@ -578,7 +590,16 @@ ipcMain.handle('agent-pick-folders', async (event) => {
 
 ipcMain.handle('agent-set-roots', async (event, roots) => {
   try {
-    agentRoots = (Array.isArray(roots) ? roots : []).map(agentNorm).filter(function (x) { return !!x; });
+    // ★ 支持「只读参考目录」：可以传字符串，也可以传 { path, readonly }
+    const list = Array.isArray(roots) ? roots : [];
+    agentRoots = [];
+    agentReadonlyRoots = [];
+    list.forEach(function (x) {
+      const p = agentNorm(typeof x === 'string' ? x : (x && x.path));
+      if (!p) return;
+      agentRoots.push(p);
+      if (x && typeof x === 'object' && x.readonly) agentReadonlyRoots.push(p);
+    });
     watchAgentRoots(BrowserWindow.fromWebContents(event.sender));   // ★ 建立/重建目录监听
     return { ok: true, count: agentRoots.length };
   } catch (e) { return { ok: false, error: e.message || String(e) }; }
@@ -735,6 +756,7 @@ ipcMain.handle('agent-write-file', async (event, p, content) => {
   try {
     const np = agentNorm(p);
     if (!agentInside(np)) return { ok: false, error: '路径不在工作文件夹内' };
+    if (agentReadonlyHit(np)) return { ok: false, error: '这是只读参考目录，不能写入/删除' };
     const sub = path.dirname(np);
     if (!fs.existsSync(sub)) fs.mkdirSync(sub, { recursive: true });
     fs.writeFileSync(np, String(content || ''), 'utf-8');
@@ -746,6 +768,7 @@ ipcMain.handle('agent-create-file', async (event, p, content) => {
   try {
     const np = agentNorm(p);
     if (!agentInside(np)) return { ok: false, error: '路径不在工作文件夹内' };
+    if (agentReadonlyHit(np)) return { ok: false, error: '这是只读参考目录，不能写入/删除' };
     if (fs.existsSync(np)) return { ok: false, error: '文件已存在' };
     const sub = path.dirname(np);
     if (!fs.existsSync(sub)) fs.mkdirSync(sub, { recursive: true });
@@ -758,6 +781,7 @@ ipcMain.handle('agent-append-file', async (event, p, content) => {
   try {
     const np = agentNorm(p);
     if (!agentInside(np)) return { ok: false, error: '路径不在工作文件夹内' };
+    if (agentReadonlyHit(np)) return { ok: false, error: '这是只读参考目录，不能写入/删除' };
     const sub = path.dirname(np);
     if (!fs.existsSync(sub)) fs.mkdirSync(sub, { recursive: true });
     fs.appendFileSync(np, String(content == null ? '' : content), 'utf-8');
@@ -1261,6 +1285,7 @@ ipcMain.handle('agent-delete', async (event, p) => {
   try {
     const np = agentNorm(p);
     if (!agentInside(np)) return { ok: false, error: '路径不在工作文件夹内' };
+    if (agentReadonlyHit(np)) return { ok: false, error: '这是只读参考目录，不能写入/删除' };
     if (!fs.existsSync(np)) return { ok: false, error: '目标不存在' };
     const st = fs.statSync(np);
     if (st.isDirectory()) fs.rmSync(np, { recursive: true, force: true });

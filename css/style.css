@@ -4012,3 +4012,33 @@ textarea { font-size: calc(15px * var(--fs-scale, 1)); }
 @media (max-width: 900px) {
   #agentMode .ag-model-sel, #agentMode .ag-image-sel { display: none; }  /* 只剩会话 + 图标按钮 */
 }
+/* 文件夹卡片上的「只读」开关 */
+#agentMode .ag-root-ro {
+  background: transparent;
+  border: 1px solid var(--card-border);
+  color: var(--text-muted);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+#agentMode .ag-root-ro:hover { color: var(--text-soft); }
+#agentMode .ag-root-ro.on {
+  color: #e0b45a;
+  border-color: #e0b45a;
+}
+
+/* 快照历史弹层 */
+.ag-snap-list { max-height: 50vh; overflow: auto; margin-top: 8px; }
+.ag-snap-item {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 10px; border: 1px solid #2c3d4a; border-radius: 6px;
+  margin-bottom: 6px; font-size: 12px; color: #cfdde6;
+}
+.ag-snap-item .snap-time { color: #8fa3ad; }
+.ag-snap-item button {
+  background: #1f2c38; border: 1px solid #2c3d4a; color: #e9f0e9;
+  border-radius: 5px; padding: 3px 9px; font-size: 12px; cursor: pointer;
+}
+.ag-snap-item button:hover { background: #263542; }
