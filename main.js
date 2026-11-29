@@ -688,7 +688,7 @@ ipcMain.handle('agent-save-image', async (event, base64, name) => {
   } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
 });
 
-ipcMain.handle('agent-read-file', async (event, p) => {
+ipcMain.handle('agent-read-file', async (event, p, opts) => {
   try {
     const np = agentNorm(p);
     if (!agentInside(np)) return { ok: false, error: '路径不在工作文件夹内' };
@@ -725,8 +725,22 @@ ipcMain.handle('agent-read-file', async (event, p) => {
         const pdfDoc = await getDocumentProxy(new Uint8Array(buf));
         const res = await extractText(pdfDoc, { mergePages: false });
         const pages = Array.isArray(res.text) ? res.text : [String(res.text || '')];
-        let content = '【PDF：' + path.basename(np) + '（' + (res.totalPages || pages.length) + ' 页，已提取文字）】\n';
-        for (let i = 0; i < pages.length; i++) {
+        const totalPages = res.totalPages || pages.length;
+        // ★ 支持 pages 参数（"1" 或 "1-3"）：问"第一行是什么"时只取第 1 页，
+        //   不会被后面的正文挤掉，也不会超出单次输出预算。
+        let fromPage = 1, toPage = totalPages;
+        const pr = String((opts && opts.pages) || '').trim();
+        if (pr) {
+          const one = pr.match(/^(\d+)$/);
+          const range = pr.match(/^(\d+)\s*-\s*(\d+)$/);
+          if (one) { fromPage = toPage = parseInt(one[1], 10); }
+          else if (range) { fromPage = parseInt(range[1], 10); toPage = parseInt(range[2], 10); }
+          fromPage = Math.max(1, Math.min(totalPages, fromPage || 1));
+          toPage = Math.max(fromPage, Math.min(totalPages, toPage || fromPage));
+        }
+        let content = '【PDF：' + path.basename(np) + '（共 ' + totalPages + ' 页'
+          + (pr ? ('，本次只取第 ' + fromPage + '-' + toPage + ' 页') : '') + '，已提取文字）】\n';
+        for (let i = fromPage - 1; i < toPage; i++) {
           content += '\n\n【PDF页 ' + (i + 1) + '】\n' + String(pages[i] || '').trim();
         }
         let truncated = false;

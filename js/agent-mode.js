@@ -1777,7 +1777,7 @@ const agSnapBtn = document.getElementById('agSnapBtn');
   // ---------- LLM 调用 ----------
   // ---------- ★ 原生工具定义（OpenAI function calling schema） ----------
   const AGENT_TOOLS = [
-    { type: 'function', function: { name: 'read', description: '读取一个文件（文本/代码/Word/Excel/PPT 会自动转纯文本）。大文件请分段读：默认一次给 24000 字，返回里会告诉你还剩多少、下一页 offset 是多少。', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径' }, offset: { type: 'number', description: '从第几个字符开始（默认 0；续读时用上一次返回里给的 offset）' }, limit: { type: 'number', description: '这次最多读多少字符（默认 24000，最大 60000）' } }, required: ['path'] } } },
+    { type: 'function', function: { name: 'read', description: '读取一个文件（文本/代码/Word/Excel/PPT 会自动转纯文本）。大文件请分段读：默认一次给 24000 字，返回里会告诉你还剩多少、下一页 offset 是多少。', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件绝对路径' }, offset: { type: 'number', description: '从第几个字符开始（默认 0；续读时用上一次返回里给的 offset）' }, limit: { type: 'number', description: '这次最多读多少字符（默认 24000，最大 60000）' }, pages: { type: 'string', description: '仅 PDF 有效：只取指定页，比如 "1" 或 "1-3"（问第一页写了什么就用它）' } }, required: ['path'] } } },
     { type: 'function', function: { name: 'list', description: '列出目录下的文件和子目录', parameters: { type: 'object', properties: { path: { type: 'string', description: '可选，目录绝对路径' } } } } },
     { type: 'function', function: { name: 'grep', description: '在文件内容里按正则搜索', parameters: { type: 'object', properties: { pattern: { type: 'string', description: '正则表达式' }, path: { type: 'string', description: '可选，目录绝对路径' } }, required: ['pattern'] } } },
     { type: 'function', function: { name: 'search', description: '联网搜索（配置了 Tavily Key 才可用）', parameters: { type: 'object', properties: { query: { type: 'string' }, maxResults: { type: 'integer' }, depth: { type: 'string' } }, required: ['query'] } } },
@@ -3309,12 +3309,17 @@ const agSnapBtn = document.getElementById('agSnapBtn');
         });
         return;
       }
-      const r = await ipc.invoke('agent-read-file', c.path);
+      const r = await ipc.invoke('agent-read-file', c.path, { pages: c.pages || '' });
       let txt;
       if (!r || !r.ok) txt = '[读取失败：' + ((r && r.error) || '未知') + ']';
       else if (r.binary) txt = '[二进制文件，无法读取文本，大小 ' + r.size + ' 字节]';
       else if (r.size > 400 * 1024) txt = '[文件太大：' + Math.round(r.size / 1024) + ' KB，已跳过正文] 请改用 grep 定位需要的片段。';
-      else txt = r.content + (r.truncated ? '\n…（截断）' : '');
+      else txt = r.content + (r.truncated
+        ? ('\n…（截断）'
+          + (r.docType === 'pdf'
+            ? '\n这是 PDF：被截断时用 read 的 pages 参数只取某几页（比如 pages: "1" 或 pages: "2-4"），不要通读全文。'
+            : '\n被截断时用 offset/limit 分段读。'))
+        : '');
 
       // ★ 分段读：以前一次最多塞 60000 字，一份 9 万字的剧本文本就只能读到 2/3，
       //   而且两次 read 就顶到上下文阈值，立刻触发压缩、把用户指令挤掉。
