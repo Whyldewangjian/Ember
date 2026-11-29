@@ -1675,7 +1675,23 @@
       if (!ok) return;
     }
     let okCount = 0, failCount = 0;
-    for (const i of checked) {
+
+    // ★ 同一路径只保留"最后一个意图"：
+    //   以前模型常在同一轮里先 create index.html 再 delete index.html（或反过来），
+    //   照顺序执行就会出现"刚写好又被删掉 → 用户看到 HTML 没了"。
+    const lastIdxByPath = {};
+    checked.forEach(function (i) {
+      const p = proposals[i];
+      if (!p) return;
+      lastIdxByPath[String(p.abs || '').toLowerCase()] = i;
+    });
+    const seq = checked.filter(function (i) {
+      const p = proposals[i];
+      if (!p) return false;
+      return lastIdxByPath[String(p.abs || '').toLowerCase()] === i;
+    });
+
+    for (const i of seq) {
       const p = proposals[i];
       let r = null;
       // ★ 写 HTML 时纠正 Phaser 加载方式（模型常写死 CDN 地址）
@@ -1691,11 +1707,33 @@
         await snapBefore('create', p.abs);
       }
       if (p.kind === 'write') r = await ipc.invoke('agent-write-file', p.abs, payload);
-      else if (p.kind === 'create') r = await ipc.invoke('agent-create-file', p.abs, payload);
+      else if (p.kind === 'create') {
+        r = await ipc.invoke('agent-create-file', p.abs, payload);
+        // ★ 文件已存在时（比如之前某轮已经建过、或先删后建的对不上），
+        //   别再报"文件已存在"然后什么都不发生 —— 直接改成覆盖写。
+        if (r && !r.ok && /已存在/i.test(String(r.error || ''))) {
+          r = await ipc.invoke('agent-write-file', p.abs, payload);
+          if (r && r.ok) r.note = '（该文件已存在，已改为覆盖写入）';
+        }
+      }
       else if (p.kind === 'create-xlsx') r = await ipc.invoke('doc-create-xlsx', p.abs, p.sheets);
       else if (p.kind === 'delete') r = await ipc.invoke('agent-delete', p.abs);
       else if (p.kind === 'rename') r = await ipc.invoke('agent-rename', p.abs, p.to);
-      if (r && r.ok) okCount++;
+
+      // ★ 写完立刻核验：有的失败是被别处覆盖/权限问题，看文件到底在不在
+      if (r && r.ok && (p.kind === 'write' || p.kind === 'create' || p.kind === 'create-xlsx')) {
+        try {
+          const fsMod = require('fs');
+          if (!fsMod.existsSync(p.abs)) {
+            r = { ok: false, error: '写入后文件不存在（可能被同批其他操作删掉了）' };
+          }
+        } catch (e) {}
+      }
+
+      if (r && r.ok) {
+        okCount++;
+        if (currentBubble && r.note) addActivity(currentBubble, '↻ ' + p.rel + r.note);
+      }
       else { failCount++; if (currentBubble) addActivity(currentBubble, '✗ ' + p.kind + ' ' + p.rel + '：' + ((r && r.error) || '失败')); }
 
       // ★ 应用提案时也要补齐 Phaser 库。
@@ -3052,8 +3090,17 @@
           else if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) realExt = '.png';
           else if (buf[0] === 0x52 && buf[1] === 0x49 && buf.slice(8, 12).toString('latin1') === 'WEBP') realExt = '.webp';
         }
-        const fileName = baseName + realExt;
-        const absPath = dirAbs + '\\' + fileName;
+        // ★ 同名图不覆盖：以前同名同路径 → 浏览器按 file:// 路径缓存 → 预览一直是旧图。
+        //   现在已存在就加时间戳后缀，保证每次都是新路径。
+        let fileName = baseName + realExt;
+        let absPath = dirAbs + '\\' + fileName;
+        try {
+          if (fsMod.existsSync(absPath)) {
+            const stamp = String(Date.now()).slice(-6);
+            fileName = baseName + '-' + stamp + realExt;
+            absPath = dirAbs + '\\' + fileName;
+          }
+        } catch (e) {}
         const relPath = 'concept/' + fileName;
         fsMod.writeFileSync(absPath, buf);
 
@@ -3065,7 +3112,8 @@
         try {
           const thumb = document.createElement('img');
           thumb.className = 'ag-img-preview';
-          thumb.src = 'file:///' + String(absPath).replace(/\\/g, '/').replace(/^\/+/, '');
+          // ★ 带 ?t= 缓存参数：同名/同路径也不会拿到旧图
+        thumb.src = 'file:///' + String(absPath).replace(/\\/g, '/').replace(/^\/+/, '') + '?t=' + Date.now();
           thumb.title = relPath + '（点一下用系统看图工具打开）';
           thumb.addEventListener('click', function () {
             if (ipc) ipc.invoke('agent-open-path', absPath).catch(function () {});
