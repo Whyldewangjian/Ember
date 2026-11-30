@@ -2220,11 +2220,28 @@ const agSnapBtn = document.getElementById('agSnapBtn');
     return { dropped: dropped.length };
   }
 
+  // ★ 输出长度上限：Agent 以前完全没传 max_tokens，输出长度由服务端默认值决定。
+  //   中转站/部分服务商默认很小（常见 1024/2048），长内容就会"写到一半停住"，
+  //   表现为"只给一句话""句子没有标点""英文半句"——不是模型笨，是被截断了。
+  //   对话模式早就修过这个（app.js 的 maxTokensField），Agent 这边漏了。
+  function agentMaxTokensField(model) {
+    const m = String(model || '').toLowerCase();
+    if (!m) return null;
+    if (/image|dall|flux|seedream|nano-banana|midjourney|stable-diffusion|sdxl|kolors/.test(m)) return null;
+    if (/^(gpt-5|o1|o3|o4|o5)/.test(m) || /(^|-)o1(-|$)|(^|-)o3(-|$)|(^|-)o4(-|$)/.test(m)) {
+      return { max_completion_tokens: 8192 };
+    }
+    return { max_tokens: 8192 };
+  }
+
   async function callAgent(messages) {
     const A = (typeof window.apiFor === 'function') ? window.apiFor('agent') : (typeof currentApi !== 'undefined' ? currentApi : null);
     if (!A || !A.key) throw new Error('请先在设置中配置 API Key');
     const base = (A.url || '').replace(/\/+$/, '');
-    const body = JSON.stringify({ model: A.model, messages: messages, temperature: 0.3, stream: true, tools: AGENT_TOOLS, tool_choice: 'auto' });
+    const body = JSON.stringify(Object.assign(
+      { model: A.model, messages: messages, temperature: 0.3, stream: true, tools: AGENT_TOOLS, tool_choice: 'auto' },
+      agentMaxTokensField(A.model) || {}
+    ));
 
     let res = null, lastErr = null;
     let watchdogFired = false;
@@ -3037,6 +3054,16 @@ const agSnapBtn = document.getElementById('agSnapBtn');
       '· 用户说「直接做 / 刷入 / 别问」= 已授权：直接执行，不再二次征求同意。',
       '· 「进度记录」只代表过去执行过什么，不代表现在不能做；不要用它证明"已经做过了"从而拒绝新要求。',
       '· 判断是否完成，看设备或命令的实际输出，不要只靠文档里的自我记录。',
+      '',
+      // ★ 交付物格式：用户要"一段可粘贴的文本"时，别自作主张包装成分镜表/代码块
+      '【交付物格式】',
+      '· 用户要「一条 / 一段 / 直接复制 / 粘贴用」的文本时：只输出这段文本本身。',
+      '  不要代码块围栏，不要标题、序号、镜头标签，不要解释，不要同时给多个版本。',
+      '· 语言跟用户一致：他说中文就用中文，不要擅自换成英文。',
+      '· 用户说「分镜提示词」但要求「一条」时，按「一段连贯的提示词」写，不要拆成多条；',
+      '  确实需要多条时，先问一句「要几条」，不要自作主张拆开。',
+      '· 写提示词/台词/文案时，正文里不要用 markdown 标记（**加粗**、- 列表、``` 围栏）。',
+      '· 输出被截断时（服务端 token 上限），明确说"被截断"并继续写，不要用省略号糊过去。',
       '',
       '当前文件清单（共 ' + files.length + ' 个' + (files.length > 400 ? '，仅列前 400 个' : '') + '）：',
       fileTxt || '(空)',
